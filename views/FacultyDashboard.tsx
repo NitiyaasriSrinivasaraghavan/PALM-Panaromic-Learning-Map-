@@ -109,23 +109,33 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ activeTab, user }) 
   const subjectAttainments = useMemo(() => {
     const map: Record<string, number> = {};
     subjects.forEach(subj => {
-      const subMarks = marks.filter(m => m.subjectId === subj.id);
+      const subMarks = marksBySubject[subj.id] || [];
       if (subMarks.length === 0) {
         map[subj.id] = 0;
       } else {
-        // average total against maximum possible (20 * coCount)
+        // average total against maximum possible (20 * coCount + 30 for assignments and quiz)
         const totalObt = subMarks.reduce((a, m) => a + m.total, 0);
-        const maxPerStudent = (subj.coCount || 5) * 20;
+        const maxPerStudent = (subj.coCount || 5) * 20 + 30;
         map[subj.id] = Math.round((totalObt / (subMarks.length * maxPerStudent)) * 100);
       }
     });
     return map;
-  }, [subjects, marks]);
+  }, [subjects, marksBySubject]);
+
+  // Performance optimization: memoize marks by subject
+  const marksBySubject = useMemo(() => {
+    const map: Record<string, MarkRecord[]> = {};
+    marks.forEach(m => {
+      if (!map[m.subjectId]) map[m.subjectId] = [];
+      map[m.subjectId].push(m);
+    });
+    return map;
+  }, [marks]);
 
   const analytics = useMemo(() => {
     if (!selectedSubjectId) return null;
     const subject = subjects.find(s => s.id === selectedSubjectId);
-    const subMarks = marks.filter(m => m.subjectId === selectedSubjectId);
+    const subMarks = marksBySubject[selectedSubjectId] || [];
     if (!subject) return null;
 
     const threshold = 12; // 60% of 20
@@ -166,7 +176,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ activeTab, user }) 
     setAiInsight(null);
     
     try {
-      const apiKey = process.env.API_KEY;
+      const apiKey = import.meta.env.VITE_API_KEY;
       if (!apiKey) {
         throw new Error("Neural Hub Authentication Fault: API Key is not detected in the current sector.");
       }
@@ -245,7 +255,8 @@ No extra text. Markdown only.
   const handleSaveSubject = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
-    const activeSession = (await api.getSessions()).find(s => s.isActive);
+    const sessions = await api.getSessions().catch(() => []);
+    const activeSession = sessions.find(s => s.isActive);
     
     const subjectData: Subject = {
       id: editSubjectId || Math.random().toString(36).substr(2, 9),
@@ -302,7 +313,7 @@ No extra text. Markdown only.
 
         const importedMarks: MarkRecord[] = [];
         for (let i = 1; i < lines.length; i++) {
-          const cols = lines[i].split(',').map(c => c.trim());
+          const cols = lines[i].split(',').map(c => c.replace(/"/g, '').trim());
           
           if (cols.length < 15) {
             throw new Error(`Data Mismatch on Line ${i+1}: Expected at least 15 columns (Roll No, Name, CO marks, Assignments, Quiz).`);
@@ -314,7 +325,7 @@ No extra text. Markdown only.
           const m: MarkRecord = {
             id: existingMark ? existingMark.id : Math.random().toString(36).substr(2, 9),
             rollNo: rollNo, 
-            studentName: cols[1],
+            studentName: cols[1]?.trim() || 'Unknown',
             subjectId: selectedSubjectId, sessionId: 's2',
             co1_2m: Number(cols[2] || 0), co1_16m: Number(cols[3] || 0),
             co2_2m: Number(cols[4] || 0), co2_16m: Number(cols[5] || 0),
@@ -400,7 +411,7 @@ No extra text. Markdown only.
                 <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-green-100 text-green-700">{subjectAttainments[subj.id] || 0}%</span>
                 <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-all">
                   <button onClick={(e) => {e.stopPropagation(); openEditSubject(subj);}} className={`p-2 rounded-lg ${selectedSubjectId === subj.id ? 'hover:bg-white/20 text-white' : 'hover:bg-slate-50 text-slate-400'}`} title="Edit Taxonomy Mapping"><Pencil size={14} /></button>
-                  <button onClick={(e) => {e.stopPropagation(); if(confirm('Erase this knowledge node and its marks?')) api.deleteSubject(subj.id).then(fetchData);}} className={`p-2 rounded-lg ${selectedSubjectId === subj.id ? 'hover:bg-white/20 text-white' : 'hover:bg-rose-50 text-rose-400'}`}><Trash2 size={14} /></button>
+                  <button onClick={(e) => {e.stopPropagation(); if(confirm('Erase this knowledge node and its marks?')) api.deleteSubject(subj.id).then(() => { setSelectedSubjectId(null); fetchData(); });}} className={`p-2 rounded-lg ${selectedSubjectId === subj.id ? 'hover:bg-white/20 text-white' : 'hover:bg-rose-50 text-rose-400'}`}><Trash2 size={14} /></button>
                 </div>
               </div>
               <h3 className="font-black text-xl mb-1 tracking-tight leading-none">{subj.name}</h3>
