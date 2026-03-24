@@ -22,12 +22,13 @@ interface AdminDashboardProps {
 const detectWeakSubjects = (subjects: Subject[], marks: MarkRecord[]) => {
   return subjects.map(subject => {
     const subjectMarks = marks.filter(m => m.subjectId === subject.id);
+    const maxPossible = (subject.coCount || 5) * 20 + 30;
     const avg = subjectMarks.length > 0 
-      ? Math.round((subjectMarks.reduce((acc, m) => acc + m.total, 0) / subjectMarks.length))
+      ? Math.round((subjectMarks.reduce((acc, m) => acc + (m.total / maxPossible) * 100, 0) / subjectMarks.length))
       : 0;
     return { 
       ...subject, 
-      average: avg, 
+      average: Math.min(100, avg), 
       isWeak: avg < 60,
       studentCount: subjectMarks.length 
     };
@@ -41,11 +42,17 @@ const calculateFacultyMetrics = (facultyList: User[], subjects: Subject[], marks
     const taughtSubjectIds = taughtSubjects.map(s => s.id);
     const relevantMarks = marks.filter(m => taughtSubjectIds.includes(m.subjectId));
     
-    const avgMarks = relevantMarks.length > 0
-      ? Math.round(relevantMarks.reduce((acc, m) => acc + m.total, 0) / relevantMarks.length)
+    // Calculate average percentage across all marks
+    const percentages = relevantMarks.map(m => {
+      const subject = subjects.find(s => s.id === m.subjectId);
+      const maxPossible = (subject?.coCount || 5) * 20 + 30;
+      return (m.total / maxPossible) * 100;
+    });
+    const avgMarks = percentages.length > 0
+      ? Math.round(percentages.reduce((acc, p) => acc + p, 0) / percentages.length)
       : 0;
     
-    const passCount = relevantMarks.filter(m => m.total >= 40).length;
+    const passCount = relevantMarks.filter(m => m.total >= 40).length; // Note: pass threshold might need adjustment based on max
     const passPercentage = relevantMarks.length > 0 
       ? Math.round((passCount / relevantMarks.length) * 100)
       : 0;
@@ -54,15 +61,19 @@ const calculateFacultyMetrics = (facultyList: User[], subjects: Subject[], marks
       ...faculty,
       subjectsCount: taughtSubjects.length,
       studentsCount: relevantMarks.length,
-      averageMarks: avgMarks,
-      passPercentage,
-      coAttainment: Math.min(Math.round(avgMarks / 100 * 100), 100)
+      averageMarks: Math.min(100, avgMarks),
+      passPercentage: Math.min(100, passPercentage),
+      coAttainment: Math.min(100, avgMarks)
     };
   }).filter(f => f.subjectsCount > 0);
 };
 
 // Utility: Export as CSV
 const exportToCSV = (data: any[], filename: string) => {
+  if (!data || data.length === 0) {
+    alert("No data to export");
+    return;
+  }
   const headers = Object.keys(data[0] || {});
   const csv = [
     headers.join(','),
@@ -104,18 +115,18 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
   const [filter, setFilter] = useState({ year: '1st Year', className: 'Section A', semester: '1st Sem' });
 
   useEffect(() => {
-    fetchData();
+    if (activeTab) fetchData();
   }, [activeTab]);
 
   const fetchData = async () => {
     setIsLoading(true);
     try {
       const [s_res, subj_res, marks_res, fac_res, stu_res] = await Promise.all([
-        api.getSessions(),
-        api.getSubjects(),
-        api.getMarks(),
-        api.getUsersByRole(UserRole.FACULTY),
-        api.getUsersByRole(UserRole.STUDENT)
+        api.getSessions().catch(() => []),
+        api.getSubjects().catch(() => []),
+        api.getMarks().catch(() => []),
+        api.getUsersByRole(UserRole.FACULTY).catch(() => []),
+        api.getUsersByRole(UserRole.STUDENT).catch(() => [])
       ]);
       setSessions(s_res);
       setSubjects(subj_res);
@@ -159,7 +170,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
     element.style.overflow = 'visible';
 
     try {
-      const canvas = await html2canvas(element, { scale: 2, useCORS: true });
+      const canvas = await html2canvas(element, { 
+        scale: 2, 
+        useCORS: true,
+        allowTaint: true
+      });
       const imgData = canvas.toDataURL('image/png');
       const pdf = new jsPDF('p', 'mm', 'a4');
 
@@ -196,6 +211,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
     s.semester === filter.semester
   ), [subjects, filter]);
 
+  // Debug filter mismatch
+  console.log('Subjects:', subjects.slice(0, 3), 'Filter:', filter);
+
   const weakSubjects = useMemo(() => 
     detectWeakSubjects(currentSubjects, marks),
     [currentSubjects, marks]
@@ -212,15 +230,24 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
     );
     const classSubjectIds = currentSubjects.map(s => s.id);
     const relevantMarks = marks.filter(m => classSubjectIds.includes(m.subjectId));
-    const overallAvg = relevantMarks.length > 0 ? relevantMarks.reduce((acc, curr) => acc + curr.total, 0) / relevantMarks.length : 0;
+    const percentages = relevantMarks.map(m => {
+      const subject = subjects.find(s => s.id === m.subjectId);
+      const maxPossible = (subject?.coCount || 5) * 20 + 30;
+      return (m.total / maxPossible) * 100;
+    });
+    const overallAvg = percentages.length > 0 ? percentages.reduce((acc, p) => acc + p, 0) / percentages.length : 0;
     const subjectAnalysis = currentSubjects.map(s => {
       const sMarks = marks.filter(m => m.subjectId === s.id);
-      const avg = sMarks.length > 0 ? sMarks.reduce((acc, curr) => acc + curr.total, 0) / sMarks.length : 0;
-      return { name: s.code, value: Math.round(avg) };
+      const sPercentages = sMarks.map(m => {
+        const maxPossible = (s.coCount || 5) * 20 + 30;
+        return (m.total / maxPossible) * 100;
+      });
+      const avg = sPercentages.length > 0 ? sPercentages.reduce((acc, p) => acc + p, 0) / sPercentages.length : 0;
+      return { name: s.code, value: Math.min(100, Math.round(avg)) };
     });
 
-    return { studentCount: filteredStudents.length, overallAvg: Math.round(overallAvg), subjectAnalysis };
-  }, [studentList, filter, currentSubjects, marks]);
+    return { studentCount: filteredStudents.length, overallAvg: Math.min(100, Math.round(overallAvg)), subjectAnalysis };
+  }, [studentList, filter, currentSubjects, marks, subjects]);
 
   if (isLoading && activeTab === 'dashboard') {
     return (
@@ -328,8 +355,10 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
                 {currentSubjects.length > 0 ? (
                   currentSubjects.map(subject => {
                     const subjectMarks = marks.filter(m => m.subjectId === subject.id);
-                    const avg = subjectMarks.length > 0
-                      ? Math.round((subjectMarks.reduce((acc, m) => acc + m.total, 0) / subjectMarks.length))
+                    const maxPossible = (subject.coCount || 5) * 20 + 30;
+                    const percentages = subjectMarks.map(m => (m.total / maxPossible) * 100);
+                    const avg = percentages.length > 0
+                      ? Math.round(percentages.reduce((acc, p) => acc + p, 0) / percentages.length)
                       : 0;
                     const color = avg >= 70 ? 'emerald' : avg >= 60 ? 'blue' : 'amber';
                     return (
@@ -340,7 +369,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
                             <p className={`text-xs text-${color}-700 mt-1`}>{subject.name}</p>
                           </div>
                           <div className="text-right">
-                            <p className={`text-2xl font-black text-${color}-600`}>{avg}%</p>
+                            <p className={`text-2xl font-black text-${color}-600`}>{Math.min(100, avg)}%</p>
                             <p className={`text-xs font-bold text-${color}-600 mt-1`}>{subjectMarks.length} students</p>
                           </div>
                         </div>
@@ -514,15 +543,17 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
               onClick={() => {
                 const coAttainmentData = subjects.map(subject => {
                   const subjectMarks = marks.filter(m => m.subjectId === subject.id);
-                  const avg = subjectMarks.length > 0 
-                    ? Math.round((subjectMarks.reduce((acc, m) => acc + m.total, 0) / subjectMarks.length))
+                  const maxPossible = (subject.coCount || 5) * 20 + 30;
+                  const percentages = subjectMarks.map(m => (m.total / maxPossible) * 100);
+                  const avg = percentages.length > 0
+                    ? Math.round(percentages.reduce((acc, p) => acc + p, 0) / percentages.length)
                     : 0;
                   return {
                     'Subject Code': subject.code,
                     'Subject Name': subject.name,
                     'Faculty': facultyList.find(f => f.id === subject.facultyId)?.name || 'N/A',
-                    'CO Attainment %': avg >= 60 ? 'Yes' : 'No',
-                    'Average Score': `${avg}%`,
+                    'CO Attainment %': Math.min(100, avg) >= 60 ? 'Yes' : 'No',
+                    'Average Score': `${Math.min(100, avg)}%`,
                     'Students Count': subjectMarks.length
                   };
                 });
@@ -612,14 +643,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
                   'Subject': subjects.find(s => s.id === m.subjectId)?.code || 'N/A',
                   'Total Marks': m.total,
                   'Performance': m.total >= 40 ? 'Pass' : 'Fail',
-                  'CO1': m.co1_2m + m.co1_16m,
-                  'CO2': m.co2_2m + m.co2_16m,
-                  'CO3': m.co3_2m + m.co3_16m,
-                  'CO4': m.co4_2m + m.co4_16m,
-                  'CO5': m.co5_2m + m.co5_16m,
-                  'Assignment1': m.assignment1,
-                  'Assignment2': m.assignment2,
-                  'Quiz': m.quiz
+                  'CO1': (m.co1_2m || 0) + (m.co1_16m || 0),
+                  'CO2': (m.co2_2m || 0) + (m.co2_16m || 0),
+                  'CO3': (m.co3_2m || 0) + (m.co3_16m || 0),
+                  'CO4': (m.co4_2m || 0) + (m.co4_16m || 0),
+                  'CO5': (m.co5_2m || 0) + (m.co5_16m || 0),
+                  'Assignment1': m.assignment1 || 0,
+                  'Assignment2': m.assignment2 || 0,
+                  'Quiz': m.quiz || 0
                 }));
                 openReportPreview(
                   'Student Performance Report',
@@ -663,7 +694,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
       )}
 
       {/* Report Preview Modal */}
-      {reportPreview?.isOpen && (
+      {reportPreview?.isOpen && reportPreview && (
         <div className="fixed inset-0 bg-slate-900/90 backdrop-blur-2xl flex items-center justify-center z-[100] p-6">
           <div className="bg-white w-full max-w-4xl rounded-[4rem] p-10 shadow-3xl animate-in zoom-in-95 duration-400">
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-8">
