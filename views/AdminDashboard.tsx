@@ -22,15 +22,20 @@ interface AdminDashboardProps {
 const detectWeakSubjects = (subjects: Subject[], marks: MarkRecord[]) => {
   return subjects.map(subject => {
     const subjectMarks = marks.filter(m => m.subjectId === subject.id);
-    const maxPossible = (subject.coCount || 5) * 20 + 30;
-    const avg = subjectMarks.length > 0 
-      ? Math.round((subjectMarks.reduce((acc, m) => acc + (m.total / maxPossible) * 100, 0) / subjectMarks.length))
+    const maxPossible = (subject.coCount || 5) * 20;
+
+    const avgRaw = subjectMarks.length > 0
+      ? subjectMarks.reduce((acc, m) => acc + m.total, 0) / subjectMarks.length
       : 0;
-    return { 
-      ...subject, 
-      average: Math.min(100, avg), 
-      isWeak: avg < 60,
-      studentCount: subjectMarks.length 
+
+    const percentage = maxPossible > 0 ? (avgRaw / maxPossible) * 100 : 0;
+    const normalized = Math.min(100, Math.round(percentage));
+
+    return {
+      ...subject,
+      average: normalized,
+      isWeak: normalized < 60,
+      studentCount: subjectMarks.length
     };
   });
 };
@@ -42,17 +47,20 @@ const calculateFacultyMetrics = (facultyList: User[], subjects: Subject[], marks
     const taughtSubjectIds = taughtSubjects.map(s => s.id);
     const relevantMarks = marks.filter(m => taughtSubjectIds.includes(m.subjectId));
     
-    // Calculate average percentage across all marks
     const percentages = relevantMarks.map(m => {
       const subject = subjects.find(s => s.id === m.subjectId);
-      const maxPossible = (subject?.coCount || 5) * 20 + 30;
-      return (m.total / maxPossible) * 100;
+      const maxPossible = (subject?.coCount || 5) * 20;
+      return maxPossible > 0 ? (m.total / maxPossible) * 100 : 0;
     });
     const avgMarks = percentages.length > 0
       ? Math.round(percentages.reduce((acc, p) => acc + p, 0) / percentages.length)
       : 0;
     
-    const passCount = relevantMarks.filter(m => m.total >= 40).length; // Note: pass threshold might need adjustment based on max
+    const passCount = relevantMarks.filter(m => {
+      const subject = subjects.find(s => s.id === m.subjectId);
+      const maxPossible = (subject?.coCount || 5) * 20;
+    }).length;
+
     const passPercentage = relevantMarks.length > 0 
       ? Math.round((passCount / relevantMarks.length) * 100)
       : 0;
@@ -122,11 +130,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
     setIsLoading(true);
     try {
       const [s_res, subj_res, marks_res, fac_res, stu_res] = await Promise.all([
-        api.getSessions().catch(() => []),
-        api.getSubjects().catch(() => []),
-        api.getMarks().catch(() => []),
-        api.getUsersByRole(UserRole.FACULTY).catch(() => []),
-        api.getUsersByRole(UserRole.STUDENT).catch(() => [])
+        api.getSessions().catch(err => { console.error('Sessions API failed', err); return []; }),
+        api.getSubjects().catch(err => { console.error('Subjects API failed', err); return []; }),
+        api.getMarks().catch(err => { console.error('Marks API failed', err); return []; }),
+        api.getUsersByRole(UserRole.FACULTY).catch(err => { console.error('Faculty API failed', err); return []; }),
+        api.getUsersByRole(UserRole.STUDENT).catch(err => { console.error('Students API failed', err); return []; })
       ]);
       setSessions(s_res);
       setSubjects(subj_res);
@@ -171,9 +179,12 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
 
     try {
       const canvas = await html2canvas(element, { 
-        scale: 2, 
+        scale: 3,
         useCORS: true,
-        allowTaint: true
+        allowTaint: true,
+        scrollY: -window.scrollY,
+        windowWidth: document.documentElement.scrollWidth,
+        windowHeight: document.documentElement.scrollHeight
       });
       const imgData = canvas.toDataURL('image/png');
       const pdf = new jsPDF('p', 'mm', 'a4');
@@ -232,14 +243,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
     const relevantMarks = marks.filter(m => classSubjectIds.includes(m.subjectId));
     const percentages = relevantMarks.map(m => {
       const subject = subjects.find(s => s.id === m.subjectId);
-      const maxPossible = (subject?.coCount || 5) * 20 + 30;
+      const maxPossible = (subject?.coCount || 5) * 20;
       return (m.total / maxPossible) * 100;
     });
     const overallAvg = percentages.length > 0 ? percentages.reduce((acc, p) => acc + p, 0) / percentages.length : 0;
     const subjectAnalysis = currentSubjects.map(s => {
       const sMarks = marks.filter(m => m.subjectId === s.id);
       const sPercentages = sMarks.map(m => {
-        const maxPossible = (s.coCount || 5) * 20 + 30;
+        const maxPossible = (s.coCount || 5) * 20;
         return (m.total / maxPossible) * 100;
       });
       const avg = sPercentages.length > 0 ? sPercentages.reduce((acc, p) => acc + p, 0) / sPercentages.length : 0;
@@ -355,7 +366,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
                 {currentSubjects.length > 0 ? (
                   currentSubjects.map(subject => {
                     const subjectMarks = marks.filter(m => m.subjectId === subject.id);
-                    const maxPossible = (subject.coCount || 5) * 20 + 30;
+                    const maxPossible = (subject.coCount || 5) * 20;
                     const percentages = subjectMarks.map(m => (m.total / maxPossible) * 100);
                     const avg = percentages.length > 0
                       ? Math.round(percentages.reduce((acc, p) => acc + p, 0) / percentages.length)
@@ -543,7 +554,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
               onClick={() => {
                 const coAttainmentData = subjects.map(subject => {
                   const subjectMarks = marks.filter(m => m.subjectId === subject.id);
-                  const maxPossible = (subject.coCount || 5) * 20 + 30;
+                  const maxPossible = (subject.coCount || 5) * 20;
                   const percentages = subjectMarks.map(m => (m.total / maxPossible) * 100);
                   const avg = percentages.length > 0
                     ? Math.round(percentages.reduce((acc, p) => acc + p, 0) / percentages.length)
@@ -643,19 +654,21 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab }) => {
                   'Subject': subjects.find(s => s.id === m.subjectId)?.code || 'N/A',
                   'Total Marks': m.total,
                   'Performance': m.total >= 40 ? 'Pass' : 'Fail',
-                  'CO1': (m.co1_2m || 0) + (m.co1_16m || 0),
-                  'CO2': (m.co2_2m || 0) + (m.co2_16m || 0),
-                  'CO3': (m.co3_2m || 0) + (m.co3_16m || 0),
-                  'CO4': (m.co4_2m || 0) + (m.co4_16m || 0),
-                  'CO5': (m.co5_2m || 0) + (m.co5_16m || 0),
+                  'CO1': (m.co1_2m || 0) + (m.co1_16m || 0) + (m.assignment1 || 0),
+                  'CO2': (m.co2_2m || 0) + (m.co2_16m || 0) + (m.assignment2 || 0),
+                  'CO3': (m.co3_2m || 0) + (m.co3_16m || 0) + (m.assignment3 || 0),
+                  'CO4': (m.co4_2m || 0) + (m.co4_16m || 0) + (m.assignment4 || 0),
+                  'CO5': (m.co5_2m || 0) + (m.co5_16m || 0) + (m.assignment5 || 0),
                   'Assignment1': m.assignment1 || 0,
                   'Assignment2': m.assignment2 || 0,
-                  'Quiz': m.quiz || 0
+                  'Assignment3': m.assignment3 || 0,
+                  'Assignment4': m.assignment4 || 0,
+                  'Assignment5': m.assignment5 || 0
                 }));
                 openReportPreview(
                   'Student Performance Report',
                   'student-performance-report',
-                  ['Roll No', 'Student Name', 'Subject', 'Total Marks', 'Performance', 'CO1', 'CO2', 'CO3', 'CO4', 'CO5', 'Assignment1', 'Assignment2', 'Quiz'],
+                  ['Roll No', 'Student Name', 'Subject', 'Total Marks', 'Performance', 'CO1', 'CO2', 'CO3', 'CO4', 'CO5', 'Assignment1', 'Assignment2', 'Assignment3', 'Assignment4', 'Assignment5'],
                   studentPerf
                 );
               }}

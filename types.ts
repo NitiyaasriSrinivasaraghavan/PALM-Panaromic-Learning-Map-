@@ -49,10 +49,12 @@ export interface MarkRecord {
   co3_2m: number; co3_16m: number;
   co4_2m: number; co4_16m: number;
   co5_2m: number; co5_16m: number;
-  assignment1: number; // e.g., 10 marks
-  assignment2: number; // e.g., 10 marks
-  quiz: number; // e.g., 10 marks
-  total: number; // Calculated as sum of CO marks + assignments + quiz
+  assignment1: number; // CO1 assignment out of 5
+  assignment2: number; // CO2 assignment out of 5
+  assignment3: number; // CO3 assignment out of 5
+  assignment4: number; // CO4 assignment out of 5
+  assignment5: number; // CO5 assignment out of 5
+  total: number; // Calculated as sum of CO marks + all assignments
 }
 
 export interface AIInsight {

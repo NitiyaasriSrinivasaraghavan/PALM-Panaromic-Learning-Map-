@@ -105,23 +105,6 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ activeTab, user }) 
     );
   }, [subjects, user.department, filterYear, filterSem]);
 
-  // compute simple overall attainment for every subject card to show at a glance
-  const subjectAttainments = useMemo(() => {
-    const map: Record<string, number> = {};
-    subjects.forEach(subj => {
-      const subMarks = marksBySubject[subj.id] || [];
-      if (subMarks.length === 0) {
-        map[subj.id] = 0;
-      } else {
-        // average total against maximum possible (20 * coCount + 30 for assignments and quiz)
-        const totalObt = subMarks.reduce((a, m) => a + m.total, 0);
-        const maxPerStudent = (subj.coCount || 5) * 20 + 30;
-        map[subj.id] = Math.round((totalObt / (subMarks.length * maxPerStudent)) * 100);
-      }
-    });
-    return map;
-  }, [subjects, marksBySubject]);
-
   // Performance optimization: memoize marks by subject
   const marksBySubject = useMemo(() => {
     const map: Record<string, MarkRecord[]> = {};
@@ -131,6 +114,23 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ activeTab, user }) 
     });
     return map;
   }, [marks]);
+
+  // compute simple overall attainment for every subject card to show at a glance
+  const subjectAttainments = useMemo(() => {
+    const map: Record<string, number> = {};
+    subjects.forEach(subj => {
+      const subMarks = marksBySubject[subj.id] || [];
+      if (subMarks.length === 0) {
+        map[subj.id] = 0;
+      } else {
+        // average total against maximum possible (20 * coCount)
+        const totalObt = subMarks.reduce((a, m) => a + m.total, 0);
+        const maxPerStudent = (subj.coCount || 5) * 20;
+        map[subj.id] = Math.min(100, Math.round((totalObt / (subMarks.length * maxPerStudent)) * 100));
+      }
+    });
+    return map;
+  }, [subjects, marksBySubject]);
 
   const analytics = useMemo(() => {
     if (!selectedSubjectId) return null;
@@ -158,13 +158,13 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ activeTab, user }) 
       return {
         name: `CO${i}`,
         topic: subject.coDescriptions?.[`CO${i}`] || 'Module Unmapped',
-        value: Math.round((avg / 20) * 100)
+        value: Math.min(100, Math.round((avg / 20) * 100))
       };
     });
 
     // overall subject attainment as average of CO percentages
     const overall = coAttainment.length > 0 ?
-      Math.round(coAttainment.reduce((s, c) => s + c.value, 0) / coAttainment.length) : 0;
+      Math.min(100, Math.round(coAttainment.reduce((s, c) => s + c.value, 0) / coAttainment.length)) : 0;
 
     return { coAttainment, marks: subMarks, subject, remediationList, overallAttainment: overall };
   }, [selectedSubjectId, marks, subjects]);
@@ -176,7 +176,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ activeTab, user }) 
     setAiInsight(null);
     
     try {
-      const apiKey = import.meta.env.VITE_API_KEY;
+      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
       if (!apiKey) {
         throw new Error("Neural Hub Authentication Fault: API Key is not detected in the current sector.");
       }
@@ -284,8 +284,8 @@ No extra text. Markdown only.
   };
 
   const downloadTemplate = () => {
-    const headers = ['Roll No', 'Student Name', 'CO1_2m', 'CO1_16m', 'CO2_2m', 'CO2_16m', 'CO3_2m', 'CO3_16m', 'CO4_2m', 'CO4_16m', 'CO5_2m', 'CO5_16m', 'Assignment1', 'Assignment2', 'Quiz'];
-    const sampleData = ['12345', 'John Doe', '8', '12', '7', '13', '9', '11', '6', '14', '8', '12', '8', '9', '7'];
+    const headers = ['Roll No', 'Student Name', 'CO1_2m', 'CO1_16m', 'CO2_2m', 'CO2_16m', 'CO3_2m', 'CO3_16m', 'CO4_2m', 'CO4_16m', 'CO5_2m', 'CO5_16m', 'Assignment1', 'Assignment2', 'Assignment3', 'Assignment4', 'Assignment5'];
+    const sampleData = ['12345', 'John Doe', '8', '12', '7', '13', '9', '11', '6', '14', '8', '12', '4', '5', '3', '5', '4'];
     const csv = [headers.join(','), sampleData.join(',')].join('\n');
     
     const blob = new Blob([csv], { type: 'text/csv' });
@@ -315,8 +315,8 @@ No extra text. Markdown only.
         for (let i = 1; i < lines.length; i++) {
           const cols = lines[i].split(',').map(c => c.replace(/"/g, '').trim());
           
-          if (cols.length < 15) {
-            throw new Error(`Data Mismatch on Line ${i+1}: Expected at least 15 columns (Roll No, Name, CO marks, Assignments, Quiz).`);
+          if (cols.length < 17) {
+            throw new Error(`Data Mismatch on Line ${i+1}: Expected at least 17 columns (Roll No, Name, CO marks, Assignment1..Assignment5).`);
           }
 
           const rollNo = cols[0];
@@ -334,11 +334,21 @@ No extra text. Markdown only.
             co5_2m: Number(cols[10] || 0), co5_16m: Number(cols[11] || 0),
             assignment1: Number(cols[12] || 0),
             assignment2: Number(cols[13] || 0),
-            quiz: Number(cols[14] || 0),
+            assignment3: Number(cols[14] || 0),
+            assignment4: Number(cols[15] || 0),
+            assignment5: Number(cols[16] || 0),
             total: 0
           };
           
-          if (isNaN(m.co1_2m) || isNaN(m.assignment1) || isNaN(m.quiz)) {
+          if (
+            isNaN(m.co1_2m) || isNaN(m.co1_16m) ||
+            isNaN(m.co2_2m) || isNaN(m.co2_16m) ||
+            isNaN(m.co3_2m) || isNaN(m.co3_16m) ||
+            isNaN(m.co4_2m) || isNaN(m.co4_16m) ||
+            isNaN(m.co5_2m) || isNaN(m.co5_16m) ||
+            isNaN(m.assignment1) || isNaN(m.assignment2) ||
+            isNaN(m.assignment3) || isNaN(m.assignment4) || isNaN(m.assignment5)
+          ) {
             throw new Error(`Line ${i+1}: Non-numeric mark detected. Please verify your scores.`);
           }
 
@@ -347,7 +357,7 @@ No extra text. Markdown only.
           for(let n=1; n<=limit; n++) {
             total += (m[`co${n}_2m` as keyof MarkRecord] as number) + (m[`co${n}_16m` as keyof MarkRecord] as number);
           }
-          total += m.assignment1 + m.assignment2 + m.quiz;
+          total += m.assignment1 + m.assignment2 + m.assignment3 + m.assignment4 + m.assignment5;
           m.total = total;
           importedMarks.push(m);
         }
